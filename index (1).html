@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outil candidature</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#101513;--mut:#5b6661;--line:#d8dfdc;--g:#0f5c4a;--gl:#e6f1ed;--warn:#b45309;--wl:#fdf1e3}
+@media(prefers-color-scheme:dark){:root{--bg:#111614;--card:#19201d;--ink:#e8eeeb;--mut:#98a49f;--line:#2a3430;--g:#4fc3a1;--gl:#173129;--warn:#f0a35a;--wl:#33261a}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:var(--g);color:#fff;padding:22px 0}
+@media(prefers-color-scheme:dark){header{color:#0b1411}}
+header h1{margin:0;font-size:clamp(26px,4vw,36px);font-weight:600}header p{margin:4px 0 0;opacity:.85}
+.wrap{max-width:1100px;margin:0 auto;padding:0 18px}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;padding:24px 0 60px}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+h2{margin:0 0 4px;font-size:22px;font-weight:600}
+.mut{color:var(--mut);font-size:14px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mut);margin:12px 0;cursor:pointer}
+.drop.over{background:var(--gl);border-color:var(--g);color:var(--g)}
+.drop b{color:var(--ink)}
+textarea{width:100%;min-height:280px;font:14px/1.5 inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px}
+button{font:inherit;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+:focus-visible{outline:2px solid var(--g);outline-offset:2px}
+.info{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;min-height:28px}
+.tag{font-size:13px;padding:2px 10px;border-radius:99px;background:var(--gl);color:var(--g)}
+.tag.w{background:var(--wl);color:var(--warn)}
+.bar{height:6px;border-radius:99px;background:var(--gl);overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;width:0;background:var(--g);transition:width .3s}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Outil candidature</h1><p>Étape 2 · Lecture des documents : PDF, Word, image, capture d'écran ou PDF Canva, en français ou en anglais.</p></div></header>
+
+<main class="wrap">
+  <section class="panel" data-doc="cv">
+    <h2>Mon CV</h2>
+    <p class="mut">Glisse ton fichier, clique pour le choisir, ou colle une capture d'écran (Ctrl+V / Cmd+V) après avoir cliqué dans le cadre.</p>
+    <div class="drop" tabindex="0"><b>Dépose ton CV ici</b><br><span>PDF, Word (.docx), image, capture, texte</span></div>
+    <div class="bar" hidden><i></i></div>
+    <div class="info"></div>
+    <textarea placeholder="Le texte de ton CV apparaîtra ici. Tu peux aussi le coller ou le corriger directement."></textarea>
+    <button class="clear">Effacer</button>
+  </section>
+
+  <section class="panel" data-doc="offre">
+    <h2>La fiche de poste</h2>
+    <p class="mut">Même chose pour l'offre : fichier, capture d'écran de la page de l'offre, ou texte collé.</p>
+    <div class="drop" tabindex="0"><b>Dépose l'offre ici</b><br><span>PDF, Word (.docx), image, capture, texte</span></div>
+    <div class="bar" hidden><i></i></div>
+    <div class="info"></div>
+    <textarea placeholder="Le texte de l'offre apparaîtra ici."></textarea>
+    <button class="clear">Effacer</button>
+  </section>
+</main>
+<input type="file" id="file" accept=".pdf,.docx,.txt,.md,image/*" hidden>
+
+<script>
+{
+/* ---------- Bibliothèques, chargées seulement quand on en a besoin ---------- */
+const load = src => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+const PDF = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+let pdfLib = null, docxLib = null, ocrLib = null, ocrWorker = null;
+const getPdf = () => pdfLib = pdfLib || load(PDF + 'pdf.worker.min.js').then(() => load(PDF + 'pdf.min.js')).then(() => { pdfjsLib.GlobalWorkerOptions.workerSrc = PDF + 'pdf.worker.min.js'; });
+const getDocx = () => docxLib = docxLib || load('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js');
+const getOcr = () => ocrLib = ocrLib || load('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+
+/* ---------- Lecteurs ---------- */
+// OCR (Tesseract.js) : lit le texte d'une image, en français et en anglais
+async function ocr(image, progress) {
+  await getOcr();
+  if (!ocrWorker) {
+    progress(0, 'Préparation de la lecture d\'image (première fois : quelques secondes)…');
+    ocrWorker = await Tesseract.createWorker(['fra', 'eng'], 1, {
+      logger: m => { if (m.status === 'recognizing text') progress(m.progress, 'Lecture de l\'image…'); }
+    });
+  }
+  const { data } = await ocrWorker.recognize(image);
+  return data.text;
+}
+
+// PDF : texte direct si possible, sinon lecture comme une image (PDF Canva, scan)
+async function readPdf(file, progress) {
+  await getPdf();
+  const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  let text = '';
+  for (let i = 1; i <= doc.numPages; i++) {
+    const content = await (await doc.getPage(i)).getTextContent();
+    let lastY = null;
+    for (const it of content.items) {
+      if (lastY !== null) text += Math.abs(it.transform[5] - lastY) > 2 ? '\n' : ' ';
+      text += it.str; lastY = it.transform[5];
+    }
+    text += '\n\n';
+  }
+  if (text.replace(/\s/g, '').length >= 50 * doc.numPages) return { text, how: 'PDF texte' };
+
+  // Pas assez de texte : chaque page est rendue en image puis lue par l'OCR
+  let out = '';
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i), vp = page.getViewport({ scale: 2.5 });
+    const canvas = document.createElement('canvas'); canvas.width = vp.width; canvas.height = vp.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    out += await ocr(canvas, (p, m) => progress((i - 1 + p) / doc.numPages, m + ' (page ' + i + '/' + doc.numPages + ')')) + '\n\n';
+  }
+  return { text: out, how: 'PDF image (Canva ou scan), lu par OCR', ocr: true };
+}
+
+async function readFile(file, progress) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.pdf') || file.type === 'application/pdf') return readPdf(file, progress);
+  if (name.endsWith('.docx')) { await getDocx(); return { text: (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value, how: 'Word' }; }
+  if (file.type.startsWith('image/')) return { text: await ocr(file, progress), how: 'Image, lue par OCR', ocr: true };
+  if (name.endsWith('.doc')) throw new Error('Ancien format .doc : enregistre-le en .docx ou en PDF.');
+  return { text: await file.text(), how: 'Texte' };
+}
+
+/* ---------- Nettoyage et langue ---------- */
+const clean = t => t.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+function language(t) {
+  const words = t.toLowerCase().match(/[a-zàâçéèêëîïôûùüÿœ']+/g) || [];
+  const FR = new Set('le la les des et en pour avec une du dans sur au aux est par vous nous de'.split(' '));
+  const EN = new Set('the and of to with for in a is are you we on as our your be'.split(' '));
+  let fr = 0, en = 0; for (const w of words) { if (FR.has(w)) fr++; if (EN.has(w)) en++; }
+  if (fr + en < 5) return null;
+  return fr >= en ? 'Français' : 'Anglais';
+}
+
+/* ---------- Interface ---------- */
+const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+let target = null;
+
+function panel(doc) {
+  const el = document.querySelector('[data-doc="' + doc + '"]');
+  return { el, drop: el.querySelector('.drop'), info: el.querySelector('.info'), area: el.querySelector('textarea'), bar: el.querySelector('.bar'), fill: el.querySelector('.bar i') };
+}
+
+function showInfo(p, how, ocrUsed) {
+  const t = p.area.value, lang = language(t), n = (t.match(/\S+/g) || []).length;
+  p.info.innerHTML = '';
+  const tag = (txt, warn) => { const s = document.createElement('span'); s.className = 'tag' + (warn ? ' w' : ''); s.textContent = txt; p.info.appendChild(s); };
+  if (!t) return;
+  if (how) tag(how);
+  if (lang) tag(lang);
+  tag(n + ' mots', n < 80);
+  if (ocrUsed) tag('Lu depuis une image : vérifie le texte', true);
+}
+
+async function take(doc, file) {
+  const p = panel(doc);
+  p.bar.hidden = false; p.fill.style.width = '0';
+  const progress = (v, msg) => { p.fill.style.width = Math.round(v * 100) + '%'; p.info.textContent = msg; };
+  progress(0.05, 'Lecture de ' + (file.name || 'la capture') + '…');
+  try {
+    const r = await readFile(file, progress);
+    const text = clean(r.text);
+    if (!text) throw new Error('Aucun texte trouvé dans ce fichier.');
+    p.area.value = text; store.set('doc-' + doc, text); showInfo(p, r.how, r.ocr);
+  } catch (e) {
+    p.info.innerHTML = ''; const s = document.createElement('span'); s.className = 'tag w';
+    s.textContent = (e && e.message) || 'Impossible de lire ce fichier : colle le texte à la main.'; p.info.appendChild(s);
+  } finally { p.bar.hidden = true; }
+}
+
+for (const doc of ['cv', 'offre']) {
+  const p = panel(doc);
+  p.area.value = store.get('doc-' + doc); showInfo(p);
+  p.drop.onclick = () => { target = doc; document.getElementById('file').click(); };
+  p.drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); p.drop.click(); } };
+  p.drop.ondragover = e => { e.preventDefault(); p.drop.classList.add('over'); };
+  p.drop.ondragleave = () => p.drop.classList.remove('over');
+  p.drop.ondrop = e => { e.preventDefault(); p.drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) take(doc, f); };
+  // Coller une capture d'écran dans le cadre
+  p.el.addEventListener('paste', e => {
+    const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+    if (item) { e.preventDefault(); take(doc, item.getAsFile()); }
+  });
+  p.area.oninput = () => { store.set('doc-' + doc, p.area.value); showInfo(p); };
+  p.el.querySelector('.clear').onclick = () => { p.area.value = ''; store.set('doc-' + doc, ''); showInfo(p); };
+}
+document.getElementById('file').onchange = e => { const f = e.target.files[0]; if (f) take(target, f); e.target.value = ''; };
+}
+</script>
+</body>
+</html>
